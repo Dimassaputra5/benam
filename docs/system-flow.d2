@@ -1,0 +1,250 @@
+vars: {
+  d2-config: {
+    layout-engine: elk
+    pad: 44
+  }
+}
+
+direction: right
+
+classes: {
+  stage_worker: {
+    style: {
+      fill: "#F0F6FF"
+      stroke: "#1D4ED8"
+      stroke-width: 2
+      border-radius: 14
+      font-color: "#1E3A8A"
+      font-size: 20
+      bold: true
+    }
+  }
+  stage_base: {
+    style: {
+      fill: "#ECFDF5"
+      stroke: "#047857"
+      stroke-width: 2
+      border-radius: 14
+      font-color: "#064E3B"
+      font-size: 20
+      bold: true
+    }
+  }
+  stage_monitor: {
+    style: {
+      fill: "#F5F3FF"
+      stroke: "#6D28D9"
+      stroke-width: 2
+      border-radius: 14
+      font-color: "#4C1D95"
+      font-size: 20
+      bold: true
+    }
+  }
+  card: {
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#475569"
+      stroke-width: 2
+      border-radius: 10
+      font-color: "#0F172A"
+      font-size: 16
+    }
+  }
+  card_danger: {
+    style: {
+      fill: "#FEF2F2"
+      stroke: "#B91C1C"
+      stroke-width: 2
+      border-radius: 10
+      font-color: "#7F1D1D"
+      font-size: 16
+      bold: true
+    }
+  }
+  card_warn: {
+    style: {
+      fill: "#FFFBEB"
+      stroke: "#B45309"
+      stroke-width: 2
+      border-radius: 10
+      font-color: "#78350F"
+      font-size: 16
+      bold: true
+    }
+  }
+  radio: {
+    shape: hexagon
+    style: {
+      fill: "#EEF2FF"
+      stroke: "#4338CA"
+      stroke-width: 2
+      font-color: "#1E1B4B"
+      font-size: 16
+      bold: true
+    }
+  }
+}
+
+worker_device: "1. Alat di Tubuh Pekerja (Transmitter)" {
+  class: stage_worker
+
+  sensor: "Sensor Gerak &\nKemiringan Tubuh" {
+    class: card
+    style.fill: "#DBEAFE"
+    style.stroke: "#1D4ED8"
+    style.bold: true
+  }
+
+  sos: "Tombol Darurat (SOS)\nDitekan saat butuh bantuan" {
+    class: card_danger
+  }
+
+  cancel: "Tombol Batal / Aman\nMatikan bel & batalkan alarm" {
+    class: card_warn
+  }
+
+  detection: "Pemrosesan Kondisi Pekerja" {
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#93C5FD"
+      stroke-width: 2
+      border-radius: 12
+      font-color: "#1E3A8A"
+      font-size: 16
+      bold: true
+    }
+
+    fall: "Deteksi Jatuh\nPekerja terjatuh mendadak" {
+      class: card_danger
+    }
+    still: "Deteksi Tidak Bergerak\nDiam selama 30 detik" {
+      class: card_warn
+    }
+    normal: "Status Kerja Normal\nLaporan aktivitas rutin" {
+      class: card
+    }
+    bell: "Bel Peringatan Pekerja\nBerbunyi saat dipanggil pos" {
+      class: card_danger
+    }
+  }
+
+  radio_tx: "Pemancar Radio\nJarak Jauh (LoRa)" {
+    class: radio
+  }
+
+  sensor -> detection.fall: "Gerakan jatuh"
+  sensor -> detection.still: "Tidak ada gerak"
+  sensor -> detection.normal: "Aktivitas rutin"
+
+  cancel -> detection.still: "Reset waktu" {
+    style.stroke: "#B45309"
+  }
+  cancel -> detection.bell: "Matikan bel" {
+    style.stroke: "#B45309"
+  }
+
+  detection.fall -> radio_tx: "Peringatan Jatuh" {
+    style.stroke: "#B91C1C"
+    style.font-color: "#991B1B"
+    style.animated: true
+  }
+  detection.still -> radio_tx: "Peringatan Diam" {
+    style.stroke: "#B45309"
+    style.font-color: "#92400E"
+    style.animated: true
+  }
+  detection.normal -> radio_tx: "Status Normal" {
+    style.stroke: "#1D4ED8"
+    style.font-color: "#1E40AF"
+    style.animated: true
+  }
+  sos -> radio_tx: "Sinyal SOS" {
+    style.stroke: "#B91C1C"
+    style.font-color: "#991B1B"
+    style.animated: true
+  }
+  cancel -> radio_tx: "Konfirmasi Aman" {
+    style.stroke: "#B45309"
+    style.font-color: "#92400E"
+    style.animated: true
+  }
+  detection.bell <- radio_tx: "Perintah bunyikan bel" {
+    style.stroke: "#7C3AED"
+    style.font-color: "#5B21B6"
+    style.animated: true
+  }
+}
+
+base_station: "2. Pos Penerima (Receiver)" {
+  class: stage_base
+
+  radio_rx: "Penerima Radio\nJarak Jauh (LoRa)" {
+    class: radio
+    style.fill: "#D1FAE5"
+    style.stroke: "#047857"
+    style.font-color: "#064E3B"
+  }
+
+  hub: "Pengolah Sinyal\nPos Jaga" {
+    class: card
+    style.bold: true
+  }
+
+  alarm: "Alarm Pos Jaga\nBel & Lampu Merah Darurat" {
+    class: card_danger
+  }
+
+  wifi: "Pengirim Data\nvia Wi-Fi" {
+    class: card
+    style.fill: "#DBEAFE"
+    style.stroke: "#1D4ED8"
+    style.bold: true
+  }
+
+  radio_rx <-> hub: "Terima laporan /\nKirim panggilan bel" {
+    style.stroke: "#047857"
+    style.stroke-width: 2
+    style.animated: true
+  }
+  hub -> alarm: "Nyalakan / matikan\nalarm pos" {
+    style.stroke: "#B91C1C"
+    style.stroke-width: 2
+    style.animated: true
+  }
+  hub <-> wifi: "Kirim status /\nTerima perintah" {
+    style.stroke: "#1D4ED8"
+    style.stroke-width: 2
+    style.animated: true
+  }
+}
+
+dashboard_area: "3. Ruang Pemantauan Petugas" {
+  class: stage_monitor
+
+  dashboard: "Layar Dashboard Petugas\n• Pantau status pekerja real-time\n• Notifikasi Jatuh, Diam, & SOS\n• Tombol panggil bel pekerja" {
+    class: card
+    style.stroke: "#6D28D9"
+    style.bold: true
+  }
+}
+
+worker_device.radio_tx <-> base_station.radio_rx: "Sinyal Radio Jarak Jauh\n(Tanpa butuh internet di lapangan)\nKirim kondisi darurat & panggil bel" {
+  style: {
+    stroke: "#1D4ED8"
+    stroke-width: 3
+    font-color: "#1E3A8A"
+    bold: true
+    animated: true
+  }
+}
+
+base_station.wifi <-> dashboard_area.dashboard: "Koneksi Wi-Fi\nTampilkan data & terima\nperintah dari petugas" {
+  style: {
+    stroke: "#047857"
+    stroke-width: 3
+    font-color: "#065F46"
+    bold: true
+    animated: true
+  }
+}

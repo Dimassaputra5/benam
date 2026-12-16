@@ -1,0 +1,190 @@
+vars: {
+  d2-config: {
+    pad: 40
+  }
+}
+
+shape: sequence_diagram
+
+worker: "Pekerja\ndi Lapangan" {
+  style: {
+    fill: "#F8FAFC"
+    stroke: "#334155"
+    stroke-width: 2
+    font-color: "#0F172A"
+    font-size: 17
+    bold: true
+  }
+}
+
+tx: "Alat Pekerja\n(Transmitter)" {
+  style: {
+    fill: "#EFF6FF"
+    stroke: "#1D4ED8"
+    stroke-width: 2
+    font-color: "#1E3A8A"
+    font-size: 17
+    bold: true
+  }
+}
+
+rx: "Pos Penerima\n(Receiver)" {
+  style: {
+    fill: "#ECFDF5"
+    stroke: "#047857"
+    stroke-width: 2
+    font-color: "#064E3B"
+    font-size: 17
+    bold: true
+  }
+}
+
+officer: "Layar Petugas\n(Dashboard)" {
+  style: {
+    fill: "#F5F3FF"
+    stroke: "#6D28D9"
+    stroke-width: 2
+    font-color: "#4C1D95"
+    font-size: 17
+    bold: true
+  }
+}
+
+"1. Aktivitas Kerja Normal": {
+  style.fill: "#F8FAFC"
+  style.stroke: "#CBD5E1"
+  style.font-color: "#0F172A"
+  style.bold: true
+
+  worker -> tx: "Bergerak & bekerja normal" {
+    style.stroke: "#475569"
+  }
+  tx -> rx: "Kirim laporan rutin (via radio)" {
+    style.stroke: "#1D4ED8"
+    style.stroke-width: 2
+    style.animated: true
+  }
+  rx -> officer: "Tampilkan status: Aman / Aktif" {
+    style.stroke: "#047857"
+    style.stroke-width: 2
+    style.animated: true
+  }
+}
+
+"2. Pekerja Terjatuh": {
+  style.fill: "#FEF2F2"
+  style.stroke: "#FCA5A5"
+  style.font-color: "#7F1D1D"
+  style.bold: true
+
+  worker -> tx: "Terjatuh mendadak" {
+    style.stroke: "#B91C1C"
+  }
+  tx -> rx: "Kirim peringatan: PEKERJA JATUH" {
+    style.stroke: "#B91C1C"
+    style.stroke-width: 2
+    style.animated: true
+  }
+  rx -> rx: "Bunyikan alarm & lampu merah (5 detik)" {
+    style.stroke: "#B91C1C"
+  }
+  rx -> officer: "Muncul notifikasi darurat JATUH" {
+    style.stroke: "#B91C1C"
+    style.stroke-width: 2
+    style.animated: true
+  }
+}
+
+"3. Pekerja Tidak Bergerak (30 Detik)": {
+  style.fill: "#FFFBEB"
+  style.stroke: "#FCD34D"
+  style.font-color: "#78350F"
+  style.bold: true
+
+  worker -> tx: "Diam tidak bergerak 30 detik" {
+    style.stroke: "#B45309"
+  }
+  tx -> rx: "Kirim peringatan: TIDAK BERGERAK" {
+    style.stroke: "#B45309"
+    style.stroke-width: 2
+    style.animated: true
+  }
+  rx -> rx: "Bunyikan alarm & lampu merah (10 detik)" {
+    style.stroke: "#B45309"
+  }
+  rx -> officer: "Muncul peringatan TIDAK BERGERAK" {
+    style.stroke: "#B45309"
+    style.stroke-width: 2
+    style.animated: true
+  }
+}
+
+"4. Pekerja Minta Bantuan (Tombol SOS)": {
+  style.fill: "#FEF2F2"
+  style.stroke: "#FCA5A5"
+  style.font-color: "#7F1D1D"
+  style.bold: true
+
+  worker -> tx: "Tekan tombol darurat (SOS)" {
+    style.stroke: "#B91C1C"
+  }
+  tx -> rx: "Kirim sinyal darurat: SOS" {
+    style.stroke: "#B91C1C"
+    style.stroke-width: 2
+    style.animated: true
+  }
+  rx -> rx: "Bunyikan alarm keras (15 detik)" {
+    style.stroke: "#B91C1C"
+  }
+  rx -> officer: "Muncul notifikasi darurat SOS" {
+    style.stroke: "#B91C1C"
+    style.stroke-width: 2
+    style.animated: true
+  }
+}
+
+"5. Petugas Memanggil Pekerja": {
+  style.fill: "#F5F3FF"
+  style.stroke: "#C4B5FD"
+  style.font-color: "#4C1D95"
+  style.bold: true
+
+  officer -> rx: "Tekan tombol: Bunyikan Bel Pekerja" {
+    style.stroke: "#6D28D9"
+    style.animated: true
+  }
+  rx -> tx: "Teruskan perintah bel (via radio)" {
+    style.stroke: "#6D28D9"
+    style.animated: true
+  }
+  tx -> worker: "Bel di alat pekerja berbunyi" {
+    style.stroke: "#6D28D9"
+  }
+}
+
+"6. Pekerja Konfirmasi Aman": {
+  style.fill: "#ECFDF5"
+  style.stroke: "#6EE7B7"
+  style.font-color: "#064E3B"
+  style.bold: true
+
+  worker -> tx: "Tekan tombol Batal / Aman" {
+    style.stroke: "#047857"
+  }
+  tx -> tx: "Matikan bel lokal & ulang timer" {
+    style.stroke: "#047857"
+  }
+  tx -> rx: "Kirim konfirmasi: KONDISI AMAN" {
+    style.stroke: "#047857"
+    style.stroke-width: 2
+    style.animated: true
+  }
+  rx -> rx: "Matikan alarm pos jaga" {
+    style.stroke: "#047857"
+  }
+  rx -> officer: "Update status: Alarm Dikonfirmasi" {
+    style.stroke: "#047857"
+    style.stroke-width: 2
+    style.animated: true
+  }
+}

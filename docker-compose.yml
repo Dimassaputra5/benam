@@ -1,0 +1,34 @@
+services:
+  d2-flow:
+    build:
+      context: ./docker/d2
+    image: worker-safety-d2:latest
+    container_name: worker-safety-d2-flow
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./docs:/workspace/docs
+    command:
+      - --watch
+      - --host=0.0.0.0
+      - --port=8080
+      - --browser=0
+      - docs/system-flow.d2
+      - docs/system-flow.svg
+    restart: unless-stopped
+
+  d2-comm:
+    image: worker-safety-d2:latest
+    container_name: worker-safety-d2-comm
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./docs:/workspace/docs
+    command:
+      - --watch
+      - --host=0.0.0.0
+      - --port=8081
+      - --browser=0
+      - docs/tx-rx-communication.d2
+      - docs/tx-rx-communication.svg
+    restart: unless-stopped

@@ -1,0 +1,14 @@
+# Build & firmware artifacts
+build/
+*.bin
+*.elf
+*.map
+
+# Archives & local backups
+*.zip
+
+# IDE & OS
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
