@@ -1,4 +1,3 @@
-
 #include <SPI.h>
 #include <LoRa.h>
 #include <Wire.h>
@@ -6,124 +5,69 @@
 #include <Adafruit_Sensor.h>
 #include <math.h>
 
-// ==========================================
-// LORA CONFIGURATION
-// ==========================================
+// LoRa (SX1278 / RA-02 433 MHz)
+#define LORA_SCK        18
+#define LORA_MISO       19
+#define LORA_MOSI       23
+#define LORA_SS          5
+#define LORA_RST        14
+#define LORA_DIO0        2
+#define LORA_FREQUENCY  433E6
 
-#define LORA_SCK   18
-#define LORA_MISO  19
-#define LORA_MOSI  23
-#define LORA_SS    5
-#define LORA_RST   14
-#define LORA_DIO0  2
+// MPU6050 (I2C)
+#define MPU_SDA         21
+#define MPU_SCL         22
 
-// Assumes an SX1278 / RA-01 433 MHz module.
-// Change this if your hardware uses another band.
-#define LORA_FREQUENCY 433E6
-
-// ==========================================
-// MPU6050 CONFIGURATION
-// ==========================================
-
-#define MPU_SDA 21
-#define MPU_SCL 22
-
-Adafruit_MPU6050 mpu;
-
-// ==========================================
-// SENDER COMPONENT PINS
-// ==========================================
-
-#define STOP_BUTTON_PIN  32
-#define SOS_BUTTON_PIN   26
-#define SENDER_BUZZER    27
+// Buttons (INPUT_PULLUP, wire button to GND) & Buzzer
+#define STOP_BUTTON_PIN 32
+#define SOS_BUTTON_PIN  26
+#define SENDER_BUZZER   27
 
 // Battery indicator (1S Li-Ion via 1:1 voltage divider to GPIO 34)
 #define BATTERY_ADC_PIN  34
-#define BATTERY_LED_HIGH 25  // LED 1: ON when battery >= 80%
-#define BATTERY_LED_LOW  33  // LED 2: ON when battery < 20%
+#define BATTERY_LED_HIGH 25  // ON when >= 80%
+#define BATTERY_LED_LOW  33  // ON when < 20%
 
-// ==========================================
-// SENSOR VARIABLES
-// ==========================================
-
-float ax, ay, az;
-float gx, gy, gz;
-
-float accelerationMagnitude;
-float gyroMagnitude;
-float tiltAngle;
-
-// Calibration baseline
-float baseX = 0;
-float baseY = 0;
-float baseZ = 1;
-
-// ==========================================
-// TIMING
-// ==========================================
-
-const unsigned long SAMPLE_INTERVAL = 50;
-const unsigned long TELEMETRY_INTERVAL = 1000;
+const unsigned long SAMPLE_INTERVAL        = 50;    // 20 Hz
+const unsigned long TELEMETRY_INTERVAL     = 1000;  // 1 Hz
 const unsigned long BATTERY_CHECK_INTERVAL = 2000;
 
-unsigned long lastSample = 0;
-unsigned long lastTelemetry = 0;
-unsigned long lastBatteryCheck = 0;
+// Fall detection thresholds
+const float FREEFALL_THRESHOLD    = 0.55f;
+const float IMPACT_THRESHOLD      = 2.2f;
+const float HARD_IMPACT_THRESHOLD = 3.0f;
+const float TILT_THRESHOLD        = 65.0f;
+const float GYRO_STILL_THRESHOLD  = 0.7f;
+const unsigned long FREEFALL_WINDOW   = 1500;
+const unsigned long STILL_DURATION    = 2500;
+const unsigned long RECOVERY_DURATION = 5000;
 
-// ==========================================
-// BATTERY CONFIGURATION (1S LI-ION)
-// ==========================================
+// Inactivity thresholds (independent of tilt)
+const float INACTIVITY_ACCEL_TOLERANCE    = 0.12f;
+const float INACTIVITY_GYRO_THRESHOLD     = 0.25f;
+const unsigned long INACTIVITY_DURATION   = 30000;
 
 // shortcut: linear 3.2V-4.2V curve, upgrade to Li-Ion lookup table if tighter accuracy needed
-const float BATTERY_DIVIDER_RATIO = 2.0f; // R1 == R2 (e.g. 100k + 100k)
-const float BATTERY_MIN_VOLTAGE = 3.20f;
-const float BATTERY_MAX_VOLTAGE = 4.20f;
-const int BATTERY_HIGH_PERCENT = 80;
-const int BATTERY_LOW_PERCENT = 20;
+const float BATTERY_DIVIDER_RATIO = 2.0f;  // R1 == R2 (e.g. 100k + 100k)
+const float BATTERY_MIN_VOLTAGE   = 3.20f;
+const float BATTERY_MAX_VOLTAGE   = 4.20f;
+const int   BATTERY_HIGH_PERCENT  = 80;
+const int   BATTERY_LOW_PERCENT   = 20;
+
+Adafruit_MPU6050 mpu;
+
+float ax, ay, az, gx, gy, gz;
+float accelerationMagnitude, gyroMagnitude, tiltAngle;
+float baseX = 0, baseY = 0, baseZ = 1;
+
+unsigned long lastSample = 0, lastTelemetry = 0, lastBatteryCheck = 0;
+unsigned long sequenceNumber = 0;
+
+bool freeFallDetected = false, fallLatched = false, inactivityLatched = false;
+unsigned long freeFallTime = 0, postureStartTime = 0, recoveryStartTime = 0, inactivityStartTime = 0;
 
 float batteryVoltage = 0.0f;
 int batteryPercent = 0;
-
-unsigned long sequenceNumber = 0;
-
-// ==========================================
-// FALL DETECTION CONFIGURATION
-// ==========================================
-
-const float FREEFALL_THRESHOLD = 0.55;
-const float IMPACT_THRESHOLD = 2.2;
-const float HARD_IMPACT_THRESHOLD = 3.0;
-
-const float TILT_THRESHOLD = 65.0;
-const float GYRO_STILL_THRESHOLD = 0.7;
-
-const unsigned long FREEFALL_WINDOW = 1500;
-const unsigned long STILL_DURATION = 2500;
-const unsigned long RECOVERY_DURATION = 5000;
-
-bool freeFallDetected = false;
-unsigned long freeFallTime = 0;
-
-bool fallLatched = false;
-
-unsigned long postureStartTime = 0;
-unsigned long recoveryStartTime = 0;
-
-// ==========================================
-// INACTIVITY DETECTION CONFIGURATION
-// ==========================================
-
-const float INACTIVITY_ACCEL_TOLERANCE = 0.12;   // |aMag - 1G| threshold
-const float INACTIVITY_GYRO_THRESHOLD = 0.25;    // rad/s threshold
-const unsigned long INACTIVITY_DURATION = 30000; // 30s without movement
-
-unsigned long inactivityStartTime = 0;
-bool inactivityLatched = false;
-
-// ==========================================
-// BUTTON DEBOUNCING
-// ==========================================
 
 struct ButtonState {
   uint8_t pin;
@@ -132,359 +76,159 @@ struct ButtonState {
   unsigned long lastChange;
 };
 
-ButtonState stopButton = {
-  STOP_BUTTON_PIN, HIGH, HIGH, 0
-};
+ButtonState stopButton = { STOP_BUTTON_PIN, HIGH, HIGH, 0 };
+ButtonState sosButton  = { SOS_BUTTON_PIN,  HIGH, HIGH, 0 };
 
-ButtonState sosButton = {
-  SOS_BUTTON_PIN, HIGH, HIGH, 0
-};
-
-bool buttonPressed(ButtonState &button) {
-
-  bool reading = digitalRead(button.pin);
-
-  if (reading != button.lastReading) {
-    button.lastChange = millis();
-    button.lastReading = reading;
+bool buttonPressed(ButtonState &btn) {
+  bool reading = digitalRead(btn.pin);
+  if (reading != btn.lastReading) {
+    btn.lastChange = millis();
+    btn.lastReading = reading;
   }
-
-  if (millis() - button.lastChange > 40) {
-
-    if (reading != button.stableState) {
-
-      button.stableState = reading;
-
-      if (button.stableState == LOW) {
-        return true;
-      }
-    }
+  if (millis() - btn.lastChange > 40 && reading != btn.stableState) {
+    btn.stableState = reading;
+    if (btn.stableState == LOW) return true;
   }
-
   return false;
 }
 
-// ==========================================
-// LORA TRANSMISSION
-// ==========================================
-
-bool sendLoRaMessage(const char *message) {
-
+bool sendLoRaMessage(const char *msg) {
   if (LoRa.beginPacket() == 0) {
     Serial.println("LoRa TX failed: radio busy.");
     return false;
   }
-
-  LoRa.print(message);
-
-  bool result = (LoRa.endPacket() == 1);
-
-  if (result) {
-    Serial.print("TX: ");
-    Serial.println(message);
-  }
-
-  return result;
+  LoRa.print(msg);
+  bool ok = (LoRa.endPacket() == 1);
+  if (ok) Serial.printf("TX: %s\n", msg);
+  return ok;
 }
 
-// ==========================================
-// MPU6050 CALIBRATION
-// ==========================================
-
-// Start calibration while the sensor is stationary
-// and mounted in its normal upright position.
-
+// Keep sensor upright and stationary during startup calibration.
 void calibrateMPU() {
-
   Serial.println("Calibrating MPU6050...");
-  Serial.println("Keep the sensor stationary and upright.");
-
-  float sumX = 0;
-  float sumY = 0;
-  float sumZ = 0;
-
-  const int samples = 40;
-
-  for (int i = 0; i < samples; i++) {
-
-    sensors_event_t accel;
-    sensors_event_t gyro;
-    sensors_event_t temp;
-
-    mpu.getEvent(&accel, &gyro, &temp);
-
-    sumX += accel.acceleration.x;
-    sumY += accel.acceleration.y;
-    sumZ += accel.acceleration.z;
-
+  float sumX = 0, sumY = 0, sumZ = 0;
+  for (int i = 0; i < 40; i++) {
+    sensors_event_t a, g, t;
+    mpu.getEvent(&a, &g, &t);
+    sumX += a.acceleration.x;
+    sumY += a.acceleration.y;
+    sumZ += a.acceleration.z;
     delay(50);
   }
-
-  float magnitude = sqrt(
-    sumX * sumX +
-    sumY * sumY +
-    sumZ * sumZ
-  );
-
-  if (magnitude > 0.01) {
-
-    baseX = sumX / magnitude;
-    baseY = sumY / magnitude;
-    baseZ = sumZ / magnitude;
+  float mag = sqrtf(sumX * sumX + sumY * sumY + sumZ * sumZ);
+  if (mag > 0.01f) {
+    baseX = sumX / mag;
+    baseY = sumY / mag;
+    baseZ = sumZ / mag;
   }
-
   Serial.println("Calibration completed.");
 }
 
-// ==========================================
-// SENSOR READING
-// ==========================================
-
 void readMPU6050() {
+  sensors_event_t a, g, t;
+  mpu.getEvent(&a, &g, &t);
 
-  sensors_event_t accel;
-  sensors_event_t gyro;
-  sensors_event_t temp;
+  ax = a.acceleration.x / 9.80665f;
+  ay = a.acceleration.y / 9.80665f;
+  az = a.acceleration.z / 9.80665f;
+  gx = g.gyro.x;
+  gy = g.gyro.y;
+  gz = g.gyro.z;
 
-  mpu.getEvent(&accel, &gyro, &temp);
+  accelerationMagnitude = sqrtf(ax * ax + ay * ay + az * az);
+  gyroMagnitude = sqrtf(gx * gx + gy * gy + gz * gz);
 
-  // Acceleration converted from m/s² to G.
-
-  ax = accel.acceleration.x / 9.80665;
-  ay = accel.acceleration.y / 9.80665;
-  az = accel.acceleration.z / 9.80665;
-
-  // Gyroscope readings are in radians/second.
-
-  gx = gyro.gyro.x;
-  gy = gyro.gyro.y;
-  gz = gyro.gyro.z;
-
-  accelerationMagnitude = sqrt(
-    ax * ax +
-    ay * ay +
-    az * az
-  );
-
-  gyroMagnitude = sqrt(
-    gx * gx +
-    gy * gy +
-    gz * gz
-  );
-
-  // Calculate angle relative to calibrated baseline.
-
-  if (accelerationMagnitude > 0.01) {
-
-    float dotProduct =
-      (ax * baseX) +
-      (ay * baseY) +
-      (az * baseZ);
-
-    float cosine = dotProduct / accelerationMagnitude;
-
-    cosine = constrain(cosine, -1.0, 1.0);
-
-    tiltAngle = acos(cosine) * 180.0 / PI;
+  if (accelerationMagnitude > 0.01f) {
+    float dot = ax * baseX + ay * baseY + az * baseZ;
+    float cosAngle = constrain(dot / accelerationMagnitude, -1.0f, 1.0f);
+    tiltAngle = acosf(cosAngle) * 180.0f / PI;
   }
 }
 
-// ==========================================
-// FALL DETECTION
-// ==========================================
-
 void sendFallAlert(const char *reason) {
-
   fallLatched = true;
-
   postureStartTime = 0;
-
   recoveryStartTime = 0;
+  Serial.printf("FALL ALERT: %s (aMag=%.2f, tilt=%.1f)\n", reason, accelerationMagnitude, tiltAngle);
 
-  Serial.println("==========================");
-  Serial.println("!!! FALL ALERT DETECTED !!!");
-  Serial.print("Reason: ");
-  Serial.println(reason);
-  Serial.println("==========================");
-
-  char message[120];
-
-  snprintf(
-    message,
-    sizeof(message),
-    "NODE1,FALL,%s,%.2f,%.1f",
-    reason,
-    accelerationMagnitude,
-    tiltAngle
-  );
-
-  sendLoRaMessage(message);
+  char msg[120];
+  snprintf(msg, sizeof(msg), "NODE1,FALL,%s,%.2f,%.1f", reason, accelerationMagnitude, tiltAngle);
+  sendLoRaMessage(msg);
 }
 
 void detectFall() {
-
   unsigned long now = millis();
 
-  // Re-arm detection after the worker returns
-  // to their original upright position.
-
   if (fallLatched) {
-
-    bool recovered =
-      tiltAngle < 35.0 &&
-      fabs(accelerationMagnitude - 1.0) < 0.35 &&
-      gyroMagnitude < GYRO_STILL_THRESHOLD;
-
+    bool recovered = tiltAngle < 35.0f &&
+                     fabsf(accelerationMagnitude - 1.0f) < 0.35f &&
+                     gyroMagnitude < GYRO_STILL_THRESHOLD;
     if (recovered) {
-
-      if (recoveryStartTime == 0) {
-        recoveryStartTime = now;
-      }
-
+      if (recoveryStartTime == 0) recoveryStartTime = now;
       if (now - recoveryStartTime >= RECOVERY_DURATION) {
-
         fallLatched = false;
-
         freeFallDetected = false;
-
         postureStartTime = 0;
-
         recoveryStartTime = 0;
-
         Serial.println("Fall detection re-armed.");
       }
-
     } else {
-
       recoveryStartTime = 0;
     }
-
     return;
   }
 
-  // Detect free-fall.
-
   if (accelerationMagnitude < FREEFALL_THRESHOLD) {
-
     freeFallDetected = true;
     freeFallTime = now;
   }
-
-  // Expire old free-fall detection.
-
-  if (freeFallDetected &&
-      now - freeFallTime > FREEFALL_WINDOW) {
-
+  if (freeFallDetected && now - freeFallTime > FREEFALL_WINDOW) {
     freeFallDetected = false;
   }
 
-  // Detect an impact following free-fall.
-
-  bool impactAfterFreeFall =
-    freeFallDetected &&
-    accelerationMagnitude > IMPACT_THRESHOLD;
-
-  // Detect strong impact without free-fall.
-
-  bool hardImpact =
-    accelerationMagnitude > HARD_IMPACT_THRESHOLD;
-
-  // Detect a sustained tilted and relatively still position.
-
-  bool tiltedAndStill =
-    tiltAngle > TILT_THRESHOLD &&
-    fabs(accelerationMagnitude - 1.0) < 0.35 &&
-    gyroMagnitude < GYRO_STILL_THRESHOLD;
+  bool impactAfterFreeFall = freeFallDetected && accelerationMagnitude > IMPACT_THRESHOLD;
+  bool hardImpact = accelerationMagnitude > HARD_IMPACT_THRESHOLD;
+  bool tiltedAndStill = tiltAngle > TILT_THRESHOLD &&
+                        fabsf(accelerationMagnitude - 1.0f) < 0.35f &&
+                        gyroMagnitude < GYRO_STILL_THRESHOLD;
 
   if (tiltedAndStill) {
-
-    if (postureStartTime == 0) {
-      postureStartTime = now;
-    }
-
+    if (postureStartTime == 0) postureStartTime = now;
   } else {
-
     postureStartTime = 0;
   }
 
-  bool sustainedFallPosture =
-    postureStartTime != 0 &&
-    now - postureStartTime >= STILL_DURATION;
-
-  // Trigger only once per detected incident.
-
   if (impactAfterFreeFall) {
-
     sendFallAlert("FREEFALL_IMPACT");
-
   } else if (hardImpact) {
-
     sendFallAlert("HARD_IMPACT");
-
-  } else if (sustainedFallPosture) {
-
+  } else if (postureStartTime != 0 && now - postureStartTime >= STILL_DURATION) {
     sendFallAlert("TILTED_STILL");
   }
 }
 
-// ==========================================
-// INACTIVITY DETECTION
-// ==========================================
-
-void sendInactivityAlert(unsigned long durationSec) {
-
-  inactivityLatched = true;
-
-  Serial.println("==========================");
-  Serial.println("!!! INACTIVITY ALERT !!!");
-  Serial.print("No movement for (s): ");
-  Serial.println(durationSec);
-  Serial.println("==========================");
-
-  char message[120];
-
-  snprintf(
-    message,
-    sizeof(message),
-    "NODE1,INACTIVITY,%lu,%.1f",
-    durationSec,
-    tiltAngle
-  );
-
-  sendLoRaMessage(message);
-}
-
 void detectInactivity() {
-
   unsigned long now = millis();
-
-  // Skip while fall incident is active to avoid duplicate alerts.
-
   if (fallLatched) {
     inactivityStartTime = 0;
     return;
   }
 
-  bool isStill =
-    fabs(accelerationMagnitude - 1.0) < INACTIVITY_ACCEL_TOLERANCE &&
-    gyroMagnitude < INACTIVITY_GYRO_THRESHOLD;
-
+  bool isStill = fabsf(accelerationMagnitude - 1.0f) < INACTIVITY_ACCEL_TOLERANCE &&
+                 gyroMagnitude < INACTIVITY_GYRO_THRESHOLD;
   if (isStill) {
+    if (inactivityStartTime == 0) inactivityStartTime = now;
+    if (!inactivityLatched && now - inactivityStartTime >= INACTIVITY_DURATION) {
+      inactivityLatched = true;
+      unsigned long durationSec = (now - inactivityStartTime) / 1000;
+      Serial.printf("INACTIVITY ALERT: %lu s (tilt=%.1f)\n", durationSec, tiltAngle);
 
-    if (inactivityStartTime == 0) {
-      inactivityStartTime = now;
+      char msg[120];
+      snprintf(msg, sizeof(msg), "NODE1,INACTIVITY,%lu,%.1f", durationSec, tiltAngle);
+      sendLoRaMessage(msg);
     }
-
-    if (!inactivityLatched &&
-        now - inactivityStartTime >= INACTIVITY_DURATION) {
-
-      sendInactivityAlert((now - inactivityStartTime) / 1000);
-    }
-
   } else {
-
     inactivityStartTime = 0;
-
     if (inactivityLatched) {
       inactivityLatched = false;
       Serial.println("Movement resumed. Inactivity re-armed.");
@@ -492,121 +236,50 @@ void detectInactivity() {
   }
 }
 
-// ==========================================
-// TELEMETRY TRANSMISSION
-// ==========================================
-
 void sendTelemetry() {
-
-  char message[180];
-
-  sequenceNumber++;
-
+  char msg[180];
   snprintf(
-    message,
-    sizeof(message),
+    msg, sizeof(msg),
     "NODE1,DATA,%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f",
-    (unsigned long)sequenceNumber,
-    ax, ay, az,
-    gx, gy, gz,
-    accelerationMagnitude,
-    tiltAngle
+    ++sequenceNumber, ax, ay, az, gx, gy, gz, accelerationMagnitude, tiltAngle
   );
-
-  sendLoRaMessage(message);
+  sendLoRaMessage(msg);
 }
-
-// ==========================================
-// RECEIVER COMMAND HANDLING
-// ==========================================
 
 void receiveLoRaCommands() {
+  if (LoRa.parsePacket() == 0) return;
 
-  int packetSize = LoRa.parsePacket();
+  String msg;
+  while (LoRa.available()) msg += (char)LoRa.read();
+  Serial.printf("RX: %s\n", msg.c_str());
 
-  if (packetSize == 0) {
-    return;
-  }
-
-  String message = "";
-
-  while (LoRa.available()) {
-    message += (char)LoRa.read();
-  }
-
-  Serial.print("RX: ");
-  Serial.println(message);
-
-  if (message == "BASE,BUZZER_ON") {
-
+  if (msg == "BASE,BUZZER_ON") {
     digitalWrite(SENDER_BUZZER, HIGH);
-
-    Serial.println("Remote buzzer activated.");
-
-  } else if (message == "BASE,BUZZER_OFF") {
-
+  } else if (msg == "BASE,BUZZER_OFF") {
     digitalWrite(SENDER_BUZZER, LOW);
-
-    Serial.println("Remote buzzer stopped.");
   }
 }
 
-// ==========================================
-// BUTTON HANDLING
-// ==========================================
-
 void handleButtons() {
-
-  // Stop button
-
   if (buttonPressed(stopButton)) {
-
-    Serial.println("STOP BUTTON PRESSED.");
-
-    // Turn off the sender's own buzzer.
-
+    Serial.println("STOP pressed.");
     digitalWrite(SENDER_BUZZER, LOW);
-
-    // Reset inactivity timer so worker gets a fresh window.
-
     inactivityStartTime = millis();
     inactivityLatched = false;
-
-    // Tell receiver to stop its alarm.
-
     sendLoRaMessage("NODE1,SILENCE");
   }
-
-  // SOS button
-
   if (buttonPressed(sosButton)) {
-
-    Serial.println("!!! SOS BUTTON PRESSED !!!");
-
+    Serial.println("SOS pressed!");
     sendLoRaMessage("NODE1,SOS");
   }
 }
 
-// ==========================================
-// BATTERY INDICATOR
-// ==========================================
-
 void updateBatteryIndicator() {
-
   long mvSum = 0;
-  const int samples = 10;
+  for (int i = 0; i < 10; i++) mvSum += analogReadMilliVolts(BATTERY_ADC_PIN);
 
-  for (int i = 0; i < samples; i++) {
-    mvSum += analogReadMilliVolts(BATTERY_ADC_PIN);
-  }
-
-  float pinVoltage = (mvSum / (float)samples) / 1000.0f;
-  batteryVoltage = pinVoltage * BATTERY_DIVIDER_RATIO;
-
-  float pct =
-    (batteryVoltage - BATTERY_MIN_VOLTAGE) /
-    (BATTERY_MAX_VOLTAGE - BATTERY_MIN_VOLTAGE) * 100.0f;
-
+  batteryVoltage = (mvSum / 10.0f / 1000.0f) * BATTERY_DIVIDER_RATIO;
+  float pct = (batteryVoltage - BATTERY_MIN_VOLTAGE) / (BATTERY_MAX_VOLTAGE - BATTERY_MIN_VOLTAGE) * 100.0f;
   batteryPercent = (int)roundf(constrain(pct, 0.0f, 100.0f));
 
   // >= 80%: LED 1 ON | < 20%: LED 2 ON | 20%..79%: both OFF
@@ -614,140 +287,63 @@ void updateBatteryIndicator() {
   digitalWrite(BATTERY_LED_LOW,  batteryPercent <  BATTERY_LOW_PERCENT  ? HIGH : LOW);
 }
 
-// ==========================================
-// SETUP
-// ==========================================
-
 void setup() {
-
   Serial.begin(115200);
-
-  // Components
 
   pinMode(STOP_BUTTON_PIN, INPUT_PULLUP);
   pinMode(SOS_BUTTON_PIN, INPUT_PULLUP);
-
   pinMode(SENDER_BUZZER, OUTPUT);
-
-  digitalWrite(SENDER_BUZZER, LOW);
-
   pinMode(BATTERY_LED_HIGH, OUTPUT);
   pinMode(BATTERY_LED_LOW, OUTPUT);
+  digitalWrite(SENDER_BUZZER, LOW);
   digitalWrite(BATTERY_LED_HIGH, LOW);
   digitalWrite(BATTERY_LED_LOW, LOW);
   analogSetPinAttenuation(BATTERY_ADC_PIN, ADC_11db);
 
-  // MPU6050
-
   Wire.begin(MPU_SDA, MPU_SCL);
-
   if (!mpu.begin()) {
-
     Serial.println("MPU6050 not detected!");
-
-    while (true) {
-      delay(1000);
-    }
+    while (true) delay(1000);
   }
-
   mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
-
   mpu.setGyroRange(MPU6050_RANGE_500_DEG);
-
   mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
 
-  Serial.println("MPU6050 initialized.");
-
-  // LoRa
-
-  SPI.begin(
-    LORA_SCK,
-    LORA_MISO,
-    LORA_MOSI,
-    LORA_SS
-  );
-
-  LoRa.setPins(
-    LORA_SS,
-    LORA_RST,
-    LORA_DIO0
-  );
-
+  SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_SS);
+  LoRa.setPins(LORA_SS, LORA_RST, LORA_DIO0);
   if (!LoRa.begin(LORA_FREQUENCY)) {
-
     Serial.println("LoRa initialization failed!");
-
-    while (true) {
-      delay(1000);
-    }
+    while (true) delay(1000);
   }
-
   LoRa.setSyncWord(0xF3);
-
   LoRa.enableCrc();
 
-  Serial.println("LoRa sender initialized.");
-
-  // Calibrate sensor
-
   calibrateMPU();
-
-  lastSample = millis();
-  lastTelemetry = millis();
-  lastBatteryCheck = millis();
-
   updateBatteryIndicator();
   Serial.printf("Battery: %.2fV (%d%%)\n", batteryVoltage, batteryPercent);
 
-  Serial.println("==========================");
+  lastSample = lastTelemetry = lastBatteryCheck = millis();
   Serial.println("SENDER READY");
-  Serial.println("==========================");
 }
 
-// ==========================================
-// MAIN LOOP
-// ==========================================
-
 void loop() {
-
   unsigned long now = millis();
-
-  // Check buttons continuously.
-
   handleButtons();
 
-  // Read sensor at 20 Hz.
-
   if (now - lastSample >= SAMPLE_INTERVAL) {
-
     lastSample = now;
-
     readMPU6050();
-
     detectFall();
-
     detectInactivity();
   }
-
-  // Send telemetry every second.
-
   if (now - lastTelemetry >= TELEMETRY_INTERVAL) {
-
     lastTelemetry = now;
-
     sendTelemetry();
   }
-
-  // Update battery indicator LEDs every 2 seconds.
-
   if (now - lastBatteryCheck >= BATTERY_CHECK_INTERVAL) {
-
     lastBatteryCheck = now;
-
     updateBatteryIndicator();
   }
-
-  // Listen for remote buzzer commands.
 
   receiveLoRaCommands();
 }
