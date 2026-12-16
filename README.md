@@ -9,8 +9,10 @@ Alat monitoring keselamatan pekerja berbasis ESP32, MPU6050, LoRa 433 MHz (RA-02
 ├── firmware/
 │   ├── lora_sender/
 │   │   └── lora_sender.ino      # ESP32 Transmitter (MPU6050, Fall + Inactivity, SOS/STOP, Buzzer)
-│   └── lora_receiver/
-│       └── lora_receiver.ino    # ESP32 Receiver (LoRa -> Wi-Fi/MQTT + Alarm Buzzer/LED)
+│   ├── lora_receiver/
+│   │   └── lora_receiver.ino      # ESP32 Receiver (LoRa -> Wi-Fi/MQTT + Alarm Buzzer/LED)
+│   └── lora_receiver_test/
+│       └── lora_receiver_test.ino # ESP32 Receiver tanpa IoT (LoRa + Serial + Alarm, untuk tes)
 ├── docs/
 │   ├── Proposal Sistem Benam Kelompok 3.md
 │   ├── system-flow.d2           # Diagram alur sistem (kiri ke kanan) + .svg / .png
