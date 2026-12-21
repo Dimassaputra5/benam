@@ -1,20 +1,20 @@
+// Copy from Blynk.Console > Device > Device Info. Must be defined before including Blynk.
+#define BLYNK_TEMPLATE_ID   "TMPLxxxxxxxxx"
+#define BLYNK_TEMPLATE_NAME "Worker Safety"
+#define BLYNK_AUTH_TOKEN    "YOUR_BLYNK_AUTH_TOKEN"
+#define BLYNK_PRINT Serial
+
 #include <SPI.h>
 #include <LoRa.h>
 #include <WiFi.h>
-#include <PubSubClient.h>
+#include <WiFiClient.h>
+#include <BlynkSimpleEsp32.h>
 
-// Wi-Fi & MQTT (Node-RED)
-const char *WIFI_SSID      = "YOUR_WIFI_SSID";
-const char *WIFI_PASSWORD  = "YOUR_WIFI_PASSWORD";
-const char *MQTT_BROKER    = "broker.hivemq.com";
-const uint16_t MQTT_PORT   = 1883;
-const char *MQTT_CLIENT_ID = "esp32-worker-receiver";
-const char *MQTT_USER      = "";
-const char *MQTT_PASS      = "";
+const char *WIFI_SSID     = "YOUR_WIFI_SSID";
+const char *WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
-const char *TOPIC_TELEMETRY = "worker/node1/telemetry";
-const char *TOPIC_EVENT     = "worker/node1/event";
-const char *TOPIC_COMMAND   = "worker/node1/command";
+// Blynk datastreams: V0 aMag (g), V1 tilt (deg), V2 RSSI (dBm), V3 status (string),
+// V4 stop-alarm button (0/1), V5 sender buzzer switch (0/1)
 
 // LoRa (SX1278 / RA-02 433 MHz)
 #define LORA_SCK       18
@@ -32,14 +32,15 @@ const char *TOPIC_COMMAND   = "worker/node1/command";
 const unsigned long FALL_ALARM_DURATION       = 5000;
 const unsigned long INACTIVITY_ALARM_DURATION = 10000;
 const unsigned long SOS_ALARM_DURATION        = 15000;
-const unsigned long MQTT_RETRY_INTERVAL       = 5000;
+const unsigned long IOT_RETRY_INTERVAL        = 5000;
+// shortcut: connect blocks up to 3 s, a LoRa packet may be overwritten meanwhile; lower if events get lost.
+const unsigned long BLYNK_CONNECT_TIMEOUT     = 3000;
 
-WiFiClient wifiClient;
-PubSubClient mqttClient(wifiClient);
-
+BlynkTimer timer;
+bool iotEnabled = false;
+const char *currentStatus = "NORMAL";
 bool alarmActive = false;
 unsigned long alarmEndTime = 0;
-unsigned long lastMqttRetry = 0;
 
 bool sendLoRaMessage(const char *msg) {
   if (LoRa.beginPacket() == 0) {
@@ -50,6 +51,12 @@ bool sendLoRaMessage(const char *msg) {
   bool ok = (LoRa.endPacket() == 1);
   if (ok) Serial.printf("TX: %s\n", msg);
   return ok;
+}
+
+void setStatus(const char *status) {
+  currentStatus = status;
+  Serial.printf("STATUS: %s\n", status);
+  if (Blynk.connected()) Blynk.virtualWrite(V3, status);
 }
 
 void activateAlarm(unsigned long durationMs) {
@@ -65,6 +72,7 @@ void stopAlarm() {
   digitalWrite(RECEIVER_BUZZER, LOW);
   digitalWrite(RED_LED, LOW);
   Serial.println("ALARM STOPPED");
+  setStatus("NORMAL");
 }
 
 void updateAlarm() {
@@ -87,88 +95,70 @@ void handleCommand(String cmd) {
   }
 }
 
-void publishMQTT(const char *topic, const char *payload) {
-  Serial.printf("MQTT [%s]: %s\n", topic, payload);
-  if (mqttClient.connected()) mqttClient.publish(topic, payload);
-}
-
-void publishEvent(const char *eventName, const char *detail, int rssi) {
-  char payload[180];
-  snprintf(
-    payload, sizeof(payload),
-    "{\"node\":\"NODE1\",\"event\":\"%s\",\"detail\":\"%s\",\"rssi\":%d}",
-    eventName, detail, rssi
-  );
-  publishMQTT(TOPIC_EVENT, payload);
+void publishEvent(const char *eventCode, const char *status, const char *detail, int rssi) {
+  Serial.printf("EVENT %s: %s (RSSI %d dBm)\n", eventCode, detail, rssi);
+  setStatus(status);
+  if (Blynk.connected()) Blynk.logEvent(eventCode, detail);
 }
 
 void publishTelemetry(const String &msg, int rssi) {
   unsigned long seq = 0;
   float ax, ay, az, gx, gy, gz, aMag, tilt;
-  char payload[240];
 
   if (sscanf(msg.c_str(), "NODE1,DATA,%lu,%f,%f,%f,%f,%f,%f,%f,%f",
-             &seq, &ax, &ay, &az, &gx, &gy, &gz, &aMag, &tilt) == 9) {
-    snprintf(
-      payload, sizeof(payload),
-      "{\"node\":\"NODE1\",\"seq\":%lu,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,"
-      "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,\"amag\":%.2f,\"tilt\":%.1f,\"rssi\":%d}",
-      seq, ax, ay, az, gx, gy, gz, aMag, tilt, rssi
-    );
-  } else {
-    snprintf(payload, sizeof(payload), "{\"node\":\"NODE1\",\"raw\":\"%s\",\"rssi\":%d}", msg.c_str(), rssi);
+             &seq, &ax, &ay, &az, &gx, &gy, &gz, &aMag, &tilt) != 9) {
+    Serial.printf("Bad telemetry: %s\n", msg.c_str());
+    return;
   }
-  publishMQTT(TOPIC_TELEMETRY, payload);
+
+  Serial.printf("TELEMETRY seq=%lu aMag=%.2fg tilt=%.1fdeg rssi=%d dBm\n", seq, aMag, tilt, rssi);
+  if (!Blynk.connected()) return;
+
+  Blynk.beginGroup();
+  Blynk.virtualWrite(V0, aMag);
+  Blynk.virtualWrite(V1, tilt);
+  Blynk.virtualWrite(V2, rssi);
+  Blynk.endGroup();
 }
 
-void onMqttMessage(char *topic, byte *payload, unsigned int length) {
-  String cmd;
-  for (unsigned int i = 0; i < length; i++) cmd += (char)payload[i];
-  Serial.printf("MQTT CMD [%s]: %s\n", topic, cmd.c_str());
-  handleCommand(cmd);
+BLYNK_CONNECTED() {
+  Serial.println("Blynk connected.");
+  Blynk.virtualWrite(V3, currentStatus);
+  Blynk.virtualWrite(V4, 0);
+}
+
+BLYNK_WRITE(V4) {
+  if (param.asInt() == 1) handleCommand("STOP_ALARM");
+}
+
+BLYNK_WRITE(V5) {
+  handleCommand(param.asInt() ? "SENDER_BUZZER_ON" : "SENDER_BUZZER_OFF");
 }
 
 void setupWiFi() {
-  if (strcmp(WIFI_SSID, "YOUR_WIFI_SSID") == 0) {
-    Serial.println("Wi-Fi not configured; Serial-only mode.");
+  iotEnabled = strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0 &&
+               strcmp(BLYNK_AUTH_TOKEN, "YOUR_BLYNK_AUTH_TOKEN") != 0;
+  if (!iotEnabled) {
+    Serial.println("Wi-Fi/Blynk not configured; Serial-only mode.");
     return;
   }
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 5000) delay(250);
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("Wi-Fi connected: %s\n", WiFi.localIP().toString().c_str());
-  } else {
-    Serial.println("Wi-Fi offline; retrying in background.");
-  }
+  Blynk.config(BLYNK_AUTH_TOKEN);
 }
 
-void maintainIoT() {
-  if (strcmp(WIFI_SSID, "YOUR_WIFI_SSID") == 0) return;
-  if (mqttClient.connected()) {
-    mqttClient.loop();
-    return;
-  }
-
-  unsigned long now = millis();
-  if (now - lastMqttRetry < MQTT_RETRY_INTERVAL) return;
-  lastMqttRetry = now;
+void maintainConnection() {
+  if (!iotEnabled || Blynk.connected()) return;
 
   if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("Wi-Fi offline, reconnecting...");
     WiFi.reconnect();
     return;
   }
 
-  bool ok = strlen(MQTT_USER) > 0
-              ? mqttClient.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASS)
-              : mqttClient.connect(MQTT_CLIENT_ID);
-  if (ok) {
-    Serial.println("MQTT connected.");
-    mqttClient.subscribe(TOPIC_COMMAND);
-  } else {
-    Serial.printf("MQTT connect failed, rc=%d\n", mqttClient.state());
+  Serial.println("Connecting to Blynk...");
+  if (!Blynk.connect(BLYNK_CONNECT_TIMEOUT)) {
+    Serial.println("Blynk connect failed; retrying in 5 s.");
   }
 }
 
@@ -178,18 +168,18 @@ void processSenderPacket(const String &msg, int rssi) {
   if (msg.startsWith("NODE1,FALL")) {
     activateAlarm(FALL_ALARM_DURATION);
     String detail = msg.length() > 11 ? msg.substring(11) : "FALL";
-    publishEvent("FALL", detail.c_str(), rssi);
+    publishEvent("fall", "FALL", detail.c_str(), rssi);
   } else if (msg.startsWith("NODE1,INACTIVITY")) {
     activateAlarm(INACTIVITY_ALARM_DURATION);
     String detail = msg.length() > 17 ? msg.substring(17) : "NO_MOVEMENT";
-    publishEvent("INACTIVITY", detail.c_str(), rssi);
+    publishEvent("inactivity", "INACTIVITY", detail.c_str(), rssi);
   } else if (msg == "NODE1,SOS") {
     activateAlarm(SOS_ALARM_DURATION);
-    publishEvent("SOS", "BUTTON_PRESSED", rssi);
+    publishEvent("sos", "SOS", "BUTTON_PRESSED", rssi);
   } else if (msg == "NODE1,SILENCE") {
     stopAlarm();
     sendLoRaMessage("BASE,BUZZER_OFF");
-    publishEvent("ALARM_ACKNOWLEDGED", "WORKER_STOP", rssi);
+    setStatus("ACKNOWLEDGED");
   } else if (msg.startsWith("NODE1,DATA,")) {
     publishTelemetry(msg, rssi);
   }
@@ -225,15 +215,15 @@ void setup() {
   LoRa.setSyncWord(0xF3);
   LoRa.enableCrc();
 
-  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
-  mqttClient.setCallback(onMqttMessage);
   setupWiFi();
+  timer.setInterval(IOT_RETRY_INTERVAL, maintainConnection);
 
   Serial.println("LORA RECEIVER READY (commands: SENDER_BUZZER_ON, SENDER_BUZZER_OFF, STOP_ALARM)");
 }
 
 void loop() {
-  maintainIoT();
+  if (Blynk.connected()) Blynk.run();  // run() while offline would block on reconnect
+  timer.run();
   receiveLoRaPackets();
   handleSerialCommands();
   updateAlarm();
